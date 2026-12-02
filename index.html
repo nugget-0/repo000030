@@ -244,7 +244,8 @@ function makeChar(team){
 }
 
 /* ================= fighters ================= */
-const DIFF={easy:{react:.75,err:.075,turn:3.2,burst:.45},normal:{react:.42,err:.04,turn:6,burst:.7},hard:{react:.24,err:.018,turn:10,burst:.9}};
+// react = seconds before shooting after spotting you, err = aim miss (radians), turn = turn speed, burst = [shoot s, pause s], cps = max shots per second
+const DIFF={easy:{react:1.05,err:.13,turn:2.2,burst:[.35,1.1],cps:3},normal:{react:.7,err:.08,turn:3.4,burst:[.5,.8],cps:4.5},hard:{react:.45,err:.05,turn:5,burst:[.7,.55],cps:6.5}};
 const NAMES=['Nugget','Crumb','Biscuit','Pickle','Waffle','Noodle','Taco','Mango','Pretzel','Dumpling','Toast','Bean'];
 let fighters=[],me=null,match=null;
 class Fighter{
@@ -330,7 +331,7 @@ function tryFire(f){
  if(w.melee)return melee(f);
  if(f.ammo[w.id]<=0){startReload(f);return}
  f.ammo[w.id]--;
- const o=f.eye(),d=f.dir(),sp=(f.ads>.7?w.ads:w.spread)*(f.moving>.5?1.5:1)*(f.ground?1:2.2)*(f.bot?1.15:1);
+ const o=f.eye(),d=f.dir(),sp=(f.ads>.7?w.ads:w.spread)*(f.moving>.5?1.5:1)*(f.ground?1:2.2)*(f.bot?1.6:1);
  d.x+=(Math.random()-.5)*2*sp;d.y+=(Math.random()-.5)*2*sp;d.z+=(Math.random()-.5)*2*sp;d.normalize();
  let best=rayWorld(o,d,200),hit=null,head=false;
  for(const e of fighters){if(e===f||!e.alive||e.team===f.team)continue;for(const hb of hitboxes(e)){const tt=rayBox(o,d,hb.mn,hb.mx);if(tt!=null&&tt<best){best=tt;hit=e;head=hb.h}}}
@@ -363,17 +364,23 @@ function botThink(b,dt){
  const ai=b.ai,D=DIFF[match.diff],t=now();
  // pick target: closest visible enemy
  let tgt=null,bd=1e9;for(const e of fighters){if(!e.alive||e.team===b.team)continue;const L=e.pos.distanceTo(b.pos);if(L<bd&&canSee(b,e)){bd=L;tgt=e}}
- b.ads=tgt?1:0;
- if(tgt){if(ai.t!==tgt)ai.see=0;ai.t=tgt;ai.see+=dt;ai.lastSeen=tgt.pos.clone()}else{ai.see=0;if(ai.t&&!ai.t.alive)ai.t=null}
+ if(tgt){if(ai.t!==tgt){ai.see=0;ai.offT=0}ai.t=tgt;ai.see+=dt;ai.lastSeen=tgt.pos.clone()}else{ai.see=0;if(ai.t&&!ai.t.alive)ai.t=null}
+ b.ads=tgt&&b.w.scope&&ai.see>D.react?1:0;
  let mx=0,mz=0;const fw=new V3(-Math.sin(b.yaw),0,-Math.cos(b.yaw)),rt=new V3(Math.cos(b.yaw),0,-Math.sin(b.yaw));
  if(tgt){
   // aim
-  const aimP=tgt.pos.clone();aimP.y+=Math.random()<.25?1.65:1.15;const v=aimP.sub(b.eye());
-  const wantYaw=Math.atan2(-v.x,-v.z)+ (Math.random()-.5)*D.err,wantPitch=Math.atan2(v.y,Math.hypot(v.x,v.z))+(Math.random()-.5)*D.err;
-  b.yaw=turn(b.yaw,wantYaw,D.turn*dt);b.pitch+= (wantPitch-b.pitch)*Math.min(1,D.turn*dt);
+  // aim at the body (sometimes the head) with a miss offset that drifts, bigger when far away or when you move
+  ai.offT=(ai.offT||0)-dt;
+  if(ai.offT<=0){const tm=Math.hypot(tgt.vel.x,tgt.vel.z)>1?1.6:1,k=D.err*(1+bd/22)*tm*Math.max(.45,1-ai.see*.25);ai.oy=(Math.random()-.5)*2*k;ai.op=(Math.random()-.5)*1.4*k;ai.offT=.35+Math.random()*.5;ai.head=Math.random()<.15}
+  const aimP=tgt.pos.clone();aimP.y+=ai.head?1.65:1.1;const v=aimP.sub(b.eye());
+  const wantYaw=Math.atan2(-v.x,-v.z)+ai.oy,wantPitch=Math.atan2(v.y,Math.hypot(v.x,v.z))+ai.op;
+  b.yaw=turn(b.yaw,wantYaw,D.turn*dt);b.pitch+=(wantPitch-b.pitch)*Math.min(1,D.turn*.8*dt);
   const err=Math.abs(angDiff(b.yaw,wantYaw))+Math.abs(wantPitch-b.pitch);
   const w=b.w;
-  if(ai.see>D.react&&err<.12&&Math.random()<D.burst*(w.auto?1:.35)*(dt*60)/1.5){if(bd<w.range||!w.melee)tryFire(b)}
+  // shoot in bursts with pauses, capped shots per second
+  ai.bT=(ai.bT||0)-dt;if(ai.bT<=0){ai.firing=!ai.firing;ai.bT=(ai.firing?D.burst[0]:D.burst[1])*(.6+Math.random()*.8)}
+  const react=D.react*(w.scope?1.6:1);
+  if(ai.see>react&&ai.firing&&err<.1&&t>=(ai.next||0)&&(bd<(w.range||1e9))){ai.next=t+(1/D.cps)*(w.scope?2.5:1)*(.8+Math.random()*.5);tryFire(b);b.pitch+=(w.recoil||0)*1.3}
   if(w.melee&&bd>3&&b.load[1])b.equip(1);
   if(!w.melee&&b.ammo[w.id]===0&&b.reload<=0)startReload(b);
   // strafe + keep distance
