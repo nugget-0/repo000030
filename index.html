@@ -33,6 +33,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 .tb b{font-family:var(--disp);font-size:1.8rem;color:var(--fg);font-weight:400}
 .pips{display:flex;gap:3px}.pip{width:8px;height:14px;border-radius:2px;background:currentColor}.pip.dead{background:transparent;box-shadow:inset 0 0 0 1.5px currentColor;opacity:.5}
 #rnd{font-size:.75rem;color:var(--muted);letter-spacing:.1em;text-transform:uppercase;font-weight:700;text-align:center;margin-top:3px}
+#mm{position:absolute;left:14px;top:calc(52px + env(safe-area-inset-top));border:1px solid var(--line);border-radius:6px;overflow:hidden;line-height:0;opacity:.92}#mm[hidden]{display:none}#mm canvas{width:150px;height:auto}
 #feed{position:absolute;right:14px;top:calc(12px + env(safe-area-inset-top));display:flex;flex-direction:column;gap:4px;align-items:flex-end}
 .kf{background:var(--panel);border-radius:5px;padding:3px 9px;font-size:.88rem;font-weight:600;display:flex;gap:7px;align-items:center}
 .kf i{color:var(--muted);font-style:normal;font-size:.75rem;text-transform:uppercase}.kf em{color:var(--acc);font-style:normal;font-size:.72rem}
@@ -96,6 +97,7 @@ input[type=range]{width:100%}
  <div id="vit"><div id="hpN">100</div><div class="hpb"><div id="hpF"></div></div></div>
  <div id="weap"><div id="ammo">0<small>/0</small></div><div id="wn"></div><div id="slots"></div></div>
  <div id="spec" hidden></div>
+ <div id="mm" hidden></div>
  <div id="board" hidden></div>
 </div>
 
@@ -107,12 +109,14 @@ input[type=range]{width:100%}
 
 <div id="menu">
  <div class="mi">
-  <header class="brand"><h1>NUGGET <span>FACEOFF</span></h1><p>Round-based arena fights. No respawns inside a round — the first team to win 5 rounds takes the match.</p></header>
+  <header class="brand"><h1>NUGGET <span>FACEOFF</span></h1><p>Round-based arena fights, or Team Deathmatch on the massive Warzone city map.</p></header>
   <div class="cols">
    <section class="card"><span class="lbl">Primary</span><div class="chips" id="cPrim"></div>
     <span class="lbl">Sidearm</span><div class="chips" id="cSec"></div>
     <span class="lbl">Melee</span><div class="chips" id="cMel"></div></section>
-   <section class="card"><span class="lbl">Practice vs bots</span><div class="chips" id="cMode"></div>
+   <section class="card"><span class="lbl">Map</span><div class="chips" id="cMap"></div>
+    <span class="lbl">Game mode</span><div class="chips" id="cGm"></div>
+    <span class="lbl">Practice vs bots</span><div class="chips" id="cMode"></div>
     <span class="lbl">Bot difficulty</span><div class="chips" id="cDiff"></div>
     <div><button class="pri" id="go" disabled>Loading…</button></div>
     <p class="keys" id="keys"><b>WASD</b> move · <b>Shift</b> sprint · <b>Space</b> jump · <b>Click</b> shoot · <b>Right-click</b> aim · <b>R</b> reload · <b>1 2 3</b> / wheel swap · <b>Tab</b> scores · <b>Esc</b> pause</p></section>
@@ -145,7 +149,7 @@ const scene=new THREE.Scene();scene.background=new THREE.Color(0x9cc3ea);scene.f
 const camera=new THREE.PerspectiveCamera(80,1,.03,300);scene.add(camera);
 scene.add(new THREE.HemisphereLight(0xdfefff,0x5a5040,.75));
 const sun=new THREE.DirectionalLight(0xfff3dd,1.05);sun.position.set(18,34,12);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);
-Object.assign(sun.shadow.camera,{left:-30,right:30,top:30,bottom:-30,near:1,far:90});sun.shadow.bias=-.0005;scene.add(sun);
+Object.assign(sun.shadow.camera,{left:-30,right:30,top:30,bottom:-30,near:1,far:90});sun.shadow.bias=-.0005;scene.add(sun);scene.add(sun.target);
 function resize(){const w=innerWidth,h=innerHeight;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix()}
 addEventListener('resize',resize);resize();
 
@@ -156,8 +160,9 @@ function box(x,y,z,w,h,d,c,solid=true){
  const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat(c));m.position.set(x,y+h/2,z);m.castShadow=m.receiveShadow=true;mapGroup.add(m);
  if(solid)SOLIDS.push({min:new V3(x-w/2,y,z-d/2),max:new V3(x+w/2,y+h,z+d/2)});return m;
 }
-const MAPW=22,MAPD=16;let SPAWNS={A:[],B:[]};
+let MAPW=22,MAPD=16;let SPAWNS={A:[],B:[]};
 function buildCodeMap(){
+ MAPW=22;MAPD=16;
  const floor=new THREE.Mesh(new THREE.PlaneGeometry(MAPW*2+20,MAPD*2+20),mat('#6f7782'));floor.rotation.x=-Math.PI/2;floor.receiveShadow=true;mapGroup.add(floor);
  const grid=new THREE.GridHelper(MAPW*2,MAPW,0x5d646e,0x5d646e);grid.position.y=.005;grid.material.opacity=.35;grid.material.transparent=true;mapGroup.add(grid);
  box(0,0,MAPD+.5,MAPW*2+2,6,1,'#4a5260');box(0,0,-MAPD-.5,MAPW*2+2,6,1,'#4a5260');box(MAPW+.5,0,0,1,6,MAPD*2,'#4a5260');box(-MAPW-.5,0,0,1,6,MAPD*2,'#4a5260');
@@ -249,7 +254,7 @@ function makeChar(team){
 /* ================= fighters ================= */
 // react = seconds before shooting after spotting you, err = aim miss (radians), turn = turn speed, burst = [shoot s, pause s], cps = max shots per second
 const DIFF={easy:{react:1.05,err:.13,turn:2.2,burst:[.35,1.1],cps:3},normal:{react:.7,err:.08,turn:3.4,burst:[.5,.8],cps:4.5},hard:{react:.45,err:.05,turn:5,burst:[.7,.55],cps:6.5}};
-const NAMES=['Nugget','Crumb','Biscuit','Pickle','Waffle','Noodle','Taco','Mango','Pretzel','Dumpling','Toast','Bean'];
+const NAMES=['Nugget','Crumb','Biscuit','Pickle','Waffle','Noodle','Taco','Mango','Pretzel','Dumpling','Toast','Bean','Muffin','Nacho','Sprout','Gnocchi','Bagel','Kiwi'];
 let fighters=[],me=null,match=null;
 class Fighter{
  constructor(team,bot,name,load){
@@ -302,6 +307,79 @@ function moveF(f,dt){
 }
 function rayBox(o,d,mn,mx){let t0=0,t1=1e9;for(const a of ['x','y','z']){if(Math.abs(d[a])<1e-9){if(o[a]<mn[a]||o[a]>mx[a])return null;continue}let ta=(mn[a]-o[a])/d[a],tb=(mx[a]-o[a])/d[a];if(ta>tb)[ta,tb]=[tb,ta];t0=Math.max(t0,ta);t1=Math.min(t1,tb);if(t0>t1)return null}return t0}
 function rayWorld(o,d,max=200){let best=max;for(const s of SOLIDS){const t=rayBox(o,d,s.min,s.max);if(t!=null&&t<best)best=t}if(d.y<0){const t=-o.y/d.y;if(t>0&&t<best)best=t}return best}
+/* ================= WARZONE: a massive city map for Team Deathmatch (same every time: seeded) ================= */
+function clearMap(){while(mapGroup.children.length){const c=mapGroup.children.pop();if(c.geometry)c.geometry.dispose()}SOLIDS.length=0}
+function rng(seed){return()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function buildBigMap(){
+ MAPW=80;MAPD=60;const R=rng(7331),ri=(a,b)=>a+R()*(b-a);
+ const floor=new THREE.Mesh(new THREE.PlaneGeometry(MAPW*2+60,MAPD*2+60),mat('#6b7368'));floor.rotation.x=-Math.PI/2;floor.receiveShadow=true;mapGroup.add(floor);
+ const grid=new THREE.GridHelper(MAPW*2,MAPW/2,0x5b6258,0x5b6258);grid.position.y=.005;grid.material.opacity=.25;grid.material.transparent=true;mapGroup.add(grid);
+ // roads
+ const road=(x,z,w,d)=>{const m=new THREE.Mesh(new THREE.PlaneGeometry(w,d),mat('#4b4f55'));m.rotation.x=-Math.PI/2;m.position.set(x,.01,z);m.receiveShadow=true;mapGroup.add(m)};
+ for(const x of [-70,-50,-30,-10,10,30,50,70])road(x,0,8,MAPD*2);for(const z of [-47,-33,-19,-5,5,19,33,47])road(0,z,MAPW*2,7);
+ // outer walls
+ box(0,0,MAPD+.5,MAPW*2+2,8,1,'#4a5260');box(0,0,-MAPD-.5,MAPW*2+2,8,1,'#4a5260');box(MAPW+.5,0,0,1,8,MAPD*2,'#4a5260');box(-MAPW-.5,0,0,1,8,MAPD*2,'#4a5260');
+ const sym=(x,y,z,w,h,d,c)=>{box(x,y,z,w,h,d,c);box(-x,y,-z,w,h,d,c)};
+ const symDeco=(mk,x,y,z)=>{mk(x,y,z);mk(-x,y,-z)};
+ const stairs=(x,z,h,dir,c)=>{const n=Math.ceil(h/.4);for(let i=0;i<n;i++){const hh=Math.min(h,.4*(i+1));if(dir==='x')sym(x-(n-i-.5)*.6,0,z,.6,hh,2.2,c);else sym(x,0,z-(n-i-.5)*.6,2.2,hh,.6,c)}};
+ const tree=(x,y,z)=>{box(x,0,z,.45,2.6,.45,'#6b4a2e');const l=new THREE.Mesh(new THREE.ConeGeometry(1.5,3.2,7),mat('#3f7a3a'));l.position.set(x,3.8,z);l.castShadow=true;mapGroup.add(l)};
+ const car=(x,z,rot)=>{const w=rot?1.9:4.2,d=rot?4.2:1.9,cols=['#c0392b','#2e86de','#e1b12c','#dfe6e9','#2d3436','#16a085'],c=cols[(R()*cols.length)|0];sym(x,0,z,w,1.1,d,c);sym(x,1.1,z,rot?1.7:2.3,.7,rot?2.3:1.7,'#2b3138')};
+ const crate=(x,z)=>{const s=ri(1,1.6);sym(x,0,z,s,s,s,'#b07a45')};
+ const BCOL=['#8d939c','#a0907a','#7f8a96','#9b8f86','#b3a48a','#6f7a86','#a3a9b1'];
+ // city blocks (south half; mirrored for the north so both teams get the same map)
+ for(const bx of [-60,-40,-20,0,20,40,60])for(const bz of [12,26,40]){
+  const kind=R();const c=BCOL[(R()*BCOL.length)|0];
+  if(bx===0&&bz===12){ // a big central-ish plaza tower per side with a climbable stair
+   sym(0,0,12,9,4,7,'#8d939c');stairs(-4.5,12,4,'x','#7d848e');sym(0,4,12+3.3,9,1,.4,'#a3a9b1');continue}
+  if(kind<.38){ // tall building (solid), sometimes with a side annex
+   const w=ri(8,12),d=ri(6,9),h=ri(8,18);sym(bx,0,bz,w,h,d,c);sym(bx,h,bz,w+.4,.4,d+.4,'#5d646e');
+   if(R()<.5)sym(bx+w/2+1.2,0,bz,2.4,ri(2,3.2),d*.6,c)}
+  else if(kind<.62){ // low building you can climb onto (rooftop sniper spot)
+   const w=ri(8,11),d=ri(6,8),h=3.2;sym(bx,0,bz,w,h,d,c);sym(bx,h,bz-d/2+.2,w,1,.4,'#a3a9b1');sym(bx,h,bz+d/2-.2,w,1,.4,'#a3a9b1');
+   stairs(bx-w/2,bz,h,'x','#7d848e')}
+  else if(kind<.8){ // park
+   for(let i=0;i<4;i++)symDeco(tree,bx+ri(-5,5),0,bz+ri(-4,4));sym(bx,0,bz,ri(2,4),.9,.6,'#9097a0');crate(bx+ri(-4,4),bz+ri(-3,3))}
+  else{ // ruins: broken walls with gaps to shoot through
+   const w=10,d=8,h=ri(2.4,3.6);sym(bx-w/2,0,bz,.6,h,d,c);sym(bx+w/4,0,bz-d/2,w/2,h,.6,c);sym(bx-w/4,0,bz+d/2,w/2,h*.6,.6,c);sym(bx+w/2,0,bz+d/4,.6,h*.5,d/2,c);crate(bx,bz)}
+ }
+ // street clutter
+ for(let i=0;i<22;i++){const vertical=R()<.5;if(vertical)car([-70,-50,-30,-10,10,30,50,70][(R()*8)|0]+ri(-1.5,1.5),ri(8,44),true);else car(ri(-70,70),[5,19,33][(R()*3)|0]+ri(-1,1),false)}
+ for(let i=0;i<26;i++)crate([-70,-50,-30,-10,10,30,50,70][(R()*8)|0]+ri(-3,3),ri(7,45));
+ for(let i=0;i<14;i++){const x=ri(-74,74),z=ri(6,44);if(R()<.5)sym(x,0,z,ri(3,5),1.1,.5,'#9097a0');else sym(x,0,z,.5,1.1,ri(3,5),'#9097a0')}
+ // middle no-man's land: low walls + a central watchtower
+ box(0,0,0,5,5,5,'#8d939c');box(0,5,0,5,.4,5,'#a3a9b1');for(let i=0;i<12;i++)box(-2.5-.6*(12-i)+.3,0,-1.4,.6,Math.min(5,.42*(i+1)),1.6,'#7d848e');
+ for(const x of [-60,-45,-30,-18,18,30,45,60])sym(x,0,ri(-2,2)+1.2,ri(3,6),1.2,.6,'#9097a0');
+ for(let i=0;i<8;i++)symDeco(tree,ri(-72,72),0,ri(1,3.5)*(R()<.5?1:-1)+(R()<.5?0:0));
+ // team bases at both ends (south = Blue, north = Red)
+ const pad=(z,c)=>{const p=new THREE.Mesh(new THREE.PlaneGeometry(70,8),new THREE.MeshStandardMaterial({color:c,roughness:.6,transparent:true,opacity:.3}));p.rotation.x=-Math.PI/2;p.position.set(0,.02,z);mapGroup.add(p)};
+ pad(54,'#4a93ff');pad(-54,'#ff5a4a');
+ for(const x of [-30,-12,12,30])sym(x,0,49.5,8,2.2,.8,'#69707b');
+ SPAWNS={A:[],B:[]};for(let i=0;i<10;i++){const x=-33+i*7.3;SPAWNS.A.push({p:new V3(x,0,55),yaw:0});SPAWNS.B.push({p:new V3(-x,0,-55),yaw:Math.PI})}
+}
+let curMap='';
+function useMap(name){
+ if(curMap===name)return;curMap=name;clearMap();
+ if(name==='warzone'){buildBigMap();scene.fog.near=70;scene.fog.far=230}else{buildCodeMap();scene.fog.near=45;scene.fog.far=120}
+ camera.far=name==='warzone'?340:300;camera.updateProjectionMatrix();buildNav();mmBake();
+}
+function tdmSpawn(team){ // the spawn point furthest from living enemies
+ let best=null,bd=-1;for(const s of SPAWNS[team]){let m=1e9;for(const e of fighters)if(e.alive&&e.team!==team)m=Math.min(m,e.pos.distanceTo(s.p));if(m>bd){bd=m;best=s}}return best||SPAWNS[team][0]}
+/* minimap (warzone) */
+const mmC=document.createElement('canvas'),mmBg=document.createElement('canvas');
+function mmBake(){
+ const S=1.1;mmBg.width=mmC.width=Math.round(MAPW*2*S);mmBg.height=mmC.height=Math.round(MAPD*2*S);const g=mmBg.getContext('2d');
+ g.fillStyle='rgba(20,26,34,.82)';g.fillRect(0,0,mmBg.width,mmBg.height);g.fillStyle='rgba(170,180,195,.75)';
+ for(const s of SOLIDS){if(s.max.y<1)continue;g.fillRect((s.min.x+MAPW)*S,(s.min.z+MAPD)*S,Math.max(1,(s.max.x-s.min.x)*S),Math.max(1,(s.max.z-s.min.z)*S))}
+}
+let mmT=0;
+function mmDraw(dt){
+ const el=$('#mm');const on=!!(match&&curMap==='warzone');el.hidden=!on;if(!on)return;
+ mmT-=dt;if(mmT>0)return;mmT=.1;const g=mmC.getContext('2d'),S=mmC.width/(MAPW*2),T=now();g.drawImage(mmBg,0,0);
+ const dot=(f,c,r)=>{g.fillStyle=c;g.beginPath();g.arc((f.pos.x+MAPW)*S,(f.pos.z+MAPD)*S,r,0,7);g.fill()};
+ for(const f of fighters){if(!f.alive||f===me)continue;if(f.team===me.team)dot(f,'#4a93ff',2.6);else if(T-(f.shotAt||-9)<2.5)dot(f,'#ff5a4a',2.6)}
+ if(me.alive){const x=(me.pos.x+MAPW)*S,y=(me.pos.z+MAPD)*S;g.save();g.translate(x,y);g.rotate(-me.yaw);g.fillStyle='#ffd84a';g.beginPath();g.moveTo(0,-6);g.lineTo(4,4);g.lineTo(-4,4);g.closePath();g.fill();g.restore()}
+}
+
 // big=true when YOU are shooting: chunkier boxes so your shots land (bots still aim at the normal-size ones)
 const hitboxes=(f,big)=>{const b=big?.52:.34,h=big?.31:.21,t=big?1.98:1.86;return [{h:false,mn:new V3(f.pos.x-b,f.pos.y,f.pos.z-b),mx:new V3(f.pos.x+b,f.pos.y+1.45,f.pos.z+b)},{h:true,mn:new V3(f.pos.x-h,f.pos.y+1.45,f.pos.z-h),mx:new V3(f.pos.x+h,f.pos.y+t,f.pos.z+h)}]};
 function canSee(a,b){const o=a.eye(),t=b.pos.clone();t.y+=1.3;const d=t.clone().sub(o),L=d.length();d.normalize();return rayWorld(o,d,L)>=L-.05}
@@ -317,7 +395,7 @@ const cellOf=p=>[Math.max(0,Math.min(NAV.w-1,Math.floor(p.x+MAPW))),Math.max(0,M
 function path(a,b){
  const [ai,aj]=cellOf(a),[bi,bj]=cellOf(b),W_=NAV.w,start=aj*W_+ai,goal=bj*W_+bi,prev=new Int32Array(W_*NAV.h).fill(-1),q=[start];prev[start]=start;
  const D=[[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
- while(q.length){const c=q.shift();if(c===goal)break;const ci=c%W_,cj=(c/W_)|0;
+ for(let qi=0;qi<q.length;qi++){const c=q[qi];if(c===goal)break;const ci=c%W_,cj=(c/W_)|0;
   for(const [di,dj] of D){const ni=ci+di,nj=cj+dj;if(ni<0||nj<0||ni>=W_||nj>=NAV.h)continue;const n=nj*W_+ni;if(prev[n]>=0||!NAV.free[n])continue;if(di&&dj&&(!NAV.free[cj*W_+ni]||!NAV.free[nj*W_+ci]))continue;prev[n]=c;q.push(n)}}
  if(prev[goal]<0)return[];const out=[];for(let c=goal;c!==start;c=prev[c])out.push(new V3(-MAPW+(c%W_)+.5,0,-MAPD+((c/W_)|0)+.5));return out.reverse();
 }
@@ -329,7 +407,7 @@ const flashGeo=new THREE.SphereGeometry(.06,6,4),flashMat=new THREE.MeshBasicMat
 const sparkGeo=new THREE.BoxGeometry(.05,.05,.05),sparkMat=new THREE.MeshBasicMaterial({color:0x222222});
 function muzzleWorld(f){if(f===me&&vmGun)return vmGun.muz.getWorldPosition(new V3());const g=f.gun;return g?g.muz.getWorldPosition(new V3()):f.eye()}
 function tryFire(f){
- if(!f.alive||!match||match.state!=='live')return;const w=f.w,t=now();
+ if(!f.alive||!match||match.state!=='live')return;const w=f.w,t=now();f.shotAt=t;
  if(f.reload>0||t<f.nextFire)return;
  f.nextFire=t+60/w.rpm;
  if(w.melee)return melee(f);
@@ -356,18 +434,18 @@ function melee(f){
 }
 function startReload(f){const w=f.w;if(w.melee||f.reload>0||f.ammo[w.id]>=w.mag||!f.alive)return;f.reload=w.reload;if(f===me){reloadVis=0;hudWeap();sfxClick()}}
 function damage(e,dmg,by,head){
- if(!e.alive)return;e.hp=Math.max(0,e.hp-dmg);
+ if(!e.alive||(e.prot>0&&match&&match.tdm))return;e.hp=Math.max(0,e.hp-dmg);
  if(by===me){hitmark(e.hp<=0);dmgNum(dmg,head);sfxHit(head)}
  if(e===me){$('#hurt').style.boxShadow='inset 0 0 140px rgba(255,40,30,.55)';setTimeout(()=>$('#hurt').style.boxShadow='inset 0 0 120px rgba(255,40,30,0)',180);hudHP()}
  if(e.ai&&by){e.ai.t=by;e.ai.see=Math.max(e.ai.see,.15);e.ai.lastSeen=by.pos.clone()}
- if(e.hp<=0){e.alive=false;e.deaths++;by.kills++;feed(by,e,head);e.char.g.visible=true;if(e===me){vm.visible=false;spectate()}hudTeams()}
+ if(e.hp<=0){e.alive=false;e.deaths++;by.kills++;feed(by,e,head);e.char.g.visible=true;if(match.tdm){match.score[by.team]++;e.respawn=3.5}if(e===me){vm.visible=false;spectate()}hudTeams()}
 }
 
 /* ================= bots ================= */
 function botThink(b,dt){
  const ai=b.ai,D=DIFF[match.diff],t=now();
  // pick target: closest visible enemy
- let tgt=null,bd=1e9;for(const e of fighters){if(!e.alive||e.team===b.team)continue;const L=e.pos.distanceTo(b.pos);if(L<bd&&canSee(b,e)){bd=L;tgt=e}}
+ let tgt=null,bd=1e9;for(const e of fighters){if(!e.alive||e.team===b.team)continue;const L=e.pos.distanceTo(b.pos);if(L<bd&&L<95&&canSee(b,e)){bd=L;tgt=e}}
  if(tgt){if(ai.t!==tgt){ai.see=0;ai.offT=0}ai.t=tgt;ai.see+=dt;ai.lastSeen=tgt.pos.clone()}else{ai.see=0;if(ai.t&&!ai.t.alive)ai.t=null}
  b.ads=tgt&&b.w.scope&&ai.see>D.react?1:0;
  let mx=0,mz=0;const fw=new V3(-Math.sin(b.yaw),0,-Math.cos(b.yaw)),rt=new V3(Math.cos(b.yaw),0,-Math.sin(b.yaw));
@@ -510,7 +588,7 @@ function updateCamera(dt){
   g.m.mixer.update(dt);
  }else{
   const t=fighters.find(f=>f.alive&&f.team===me.team)||fighters.find(f=>f.alive);
-  if(t){specT=t;const back=new V3(Math.sin(t.yaw),0,Math.cos(t.yaw)).multiplyScalar(3.4);const want=t.pos.clone().add(back);want.y+=2.4;camera.position.lerp(want,Math.min(1,dt*5));camera.lookAt(t.pos.x,t.pos.y+1.4,t.pos.z);$('#spec').textContent='Spectating '+t.name;$('#spec').hidden=false}
+  if(t){specT=t;const back=new V3(Math.sin(t.yaw),0,Math.cos(t.yaw)).multiplyScalar(3.4);const want=t.pos.clone().add(back);want.y+=2.4;camera.position.lerp(want,Math.min(1,dt*5));camera.lookAt(t.pos.x,t.pos.y+1.4,t.pos.z);$('#spec').textContent=match&&match.tdm&&me.respawn>0?'Respawning in '+Math.ceil(me.respawn)+'…':'Spectating '+t.name;$('#spec').hidden=false}
  }
 }
 function spectate(){$('#spec').hidden=false;$('#scope').hidden=true}
@@ -518,33 +596,33 @@ function spectate(){$('#spec').hidden=false;$('#scope').hidden=true}
 /* ================= rounds ================= */
 function startMatch(){
  for(const f of fighters){scene.remove(f.char.g)}fighters=[];
- const n=sel.mode,load=[sel.prim,sel.sec,sel.mel];
+ const n=sel.mode,load=[sel.prim,sel.sec,sel.mel];useMap(sel.map);
  me=new Fighter('A',false,'You',load);fighters.push(me);
  const names=[...NAMES].sort(()=>Math.random()-.5);let k=0;
  const botLoad=()=>[Math.random()<.75?'ar':'sniper','deagle','knife'];
  for(let i=1;i<n;i++)fighters.push(new Fighter('A',true,names[k++],botLoad()));
  for(let i=0;i<n;i++)fighters.push(new Fighter('B',true,names[k++],botLoad()));
- match={n,diff:sel.diff,score:{A:0,B:0},round:0,state:'count',t:0};
+ match={n,diff:sel.diff,score:{A:0,B:0},round:0,state:'count',t:0,tdm:sel.gm==='tdm',limit:Math.min(75,10+n*8),time:600};
  $('#menu').hidden=true;$('#hud').hidden=false;$('#results').hidden=true;vm.visible=true;
  setupVM();startRound();
  if(!isTouch)renderer.domElement.requestPointerLock();
 }
 function startRound(){
- match.round++;match.state='count';match.t=3;
+ match.round++;match.state='count';match.t=3;for(const f of fighters){f.respawn=0;f.prot=0}
  const sa=[...SPAWNS.A],sb=[...SPAWNS.B];let ia=0,ib=0;
  for(const f of fighters){const s=f.team==='A'?sa[ia++%sa.length]:sb[ib++%sb.length];f.spawn(s)}
  vm.visible=true;setupVM();$('#spec').hidden=true;
- banner('Round '+match.round,match.score.A===4&&match.score.B===4?'Match point — both teams':match.score.A===4?'Match point':match.score.B===4?'Enemy match point':'Get ready',2.6);
- hudTeams();hudHP();hudWeap();$('#rnd').textContent='Round '+match.round;
+ if(match.tdm)banner('Team Deathmatch',`First team to ${match.limit} kills wins`,2.6);else banner('Round '+match.round,match.score.A===4&&match.score.B===4?'Match point — both teams':match.score.A===4?'Match point':match.score.B===4?'Enemy match point':'Get ready',2.6);
+ hudTeams();hudHP();hudWeap();$('#rnd').textContent=match.tdm?'First to '+match.limit:'Round '+match.round;
 }
 function roundCheck(){
  const a=fighters.some(f=>f.team==='A'&&f.alive),b=fighters.some(f=>f.team==='B'&&f.alive);
- if(a&&b)return;const win=a?'A':'B';match.score[win]++;match.state='end';match.t=3.2;
+ if(match.tdm)return;if(a&&b)return;const win=a?'A':'B';match.score[win]++;match.state='end';match.t=3.2;
  banner(win===me.team?'Round won':'Round lost',`${match.score.A} – ${match.score.B}`,3);sfxRound(win===me.team);hudTeams();
 }
 function results(){
  match.state='over';document.exitPointerLock&&document.exitPointerLock();
- const won=match.score.A>match.score.B;$('#resT').textContent=won?'Victory':'Defeat';$('#resT').style.color=won?'var(--good)':'var(--red)';
+ const won=match.score.A>match.score.B,draw=match.score.A===match.score.B;$('#resT').textContent=draw?'Draw':won?'Victory':'Defeat';$('#resT').style.color=won?'var(--good)':'var(--red)';
  $('#resS').textContent=`Final score ${match.score.A} – ${match.score.B} · You: ${me.kills} kills, ${me.deaths} deaths`;$('#resB').innerHTML=boardHTML();$('#results').hidden=false;
 }
 let paused=false;
@@ -587,7 +665,7 @@ function loop(){
  if(match&&!paused){
   match.t-=dt;
   if(match.state==='count'&&match.t<=0){match.state='live';banner('Fight!','',.8)}
-  if(match.state==='end'&&match.t<=0){if(match.score.A>=5||match.score.B>=5)results();else startRound()}
+  if(match.state==='end'&&match.t<=0){if(match.over||match.score.A>=5||match.score.B>=5)results();else startRound()}
   playerUpdate(dt);
   for(const f of fighters){
    if(f.reload>0){f.reload-=dt;if(f.reload<=0){f.reload=0;f.ammo[f.w.id]=f.w.mag;if(f===me)hudWeap()}}
@@ -596,21 +674,27 @@ function loop(){
    animChar(f,dt);
   }
   if(match.state==='live')roundCheck();
+  if(match.tdm&&match.state==='live'){
+   match.time-=dt;const m=Math.max(0,match.time);$('#rnd').textContent=`First to ${match.limit} · ${(m/60)|0}:${String((m%60)|0).padStart(2,'0')}`;
+   for(const f of fighters){if(f.prot>0)f.prot-=dt;if(!f.alive&&f.respawn>0){f.respawn-=dt;if(f.respawn<=0){f.spawn(tdmSpawn(f.team));f.prot=2;if(f===me){vm.visible=true;setupVM();$('#spec').hidden=true;hudHP();hudWeap()}hudTeams()}}}
+   if(match.score.A>=match.limit||match.score.B>=match.limit||match.time<=0){match.state='end';match.t=3;const w=match.score.A===match.score.B?null:match.score.A>match.score.B?'A':'B';banner(w?(w===me.team?'Your team wins!':'Enemy team wins'):'Time! Draw',`${match.score.A} – ${match.score.B}`,3);sfxRound(w===me.team);match.over=true}
+  }
   if(tab)board();
  }
- updateCamera(dt);fxTick(dt);renderer.render(scene,camera);
+ if(me){sun.target.position.copy(me.pos);sun.position.set(me.pos.x+18,me.pos.y+34,me.pos.z+12)}
+ mmDraw(dt);updateCamera(dt);fxTick(dt);renderer.render(scene,camera);
 }
 
 /* ================= menu ================= */
-const sel={prim:store.get('prim','ar'),sec:'deagle',mel:'knife',mode:store.get('mode',1),diff:store.get('diff','normal')};
+const sel={prim:store.get('prim','ar'),sec:'deagle',mel:'knife',mode:store.get('mode',1),diff:store.get('diff','normal'),map:store.get('map','arena'),gm:store.get('gm','rounds')};
 function chips(el,items,key,fmt){el.innerHTML=items.map(v=>`<button class="chip" aria-pressed="${sel[key]===v}" data-v="${v}">${fmt(v)}</button>`).join('');el.onclick=e=>{const b=e.target.closest('.chip');if(!b)return;const v=isNaN(+b.dataset.v)?b.dataset.v:+b.dataset.v;sel[key]=v;store.set(key,v);chips(el,items,key,fmt)}}
 const wl=id=>`${W[id].name}<small>${MODELS[W[id].model]?'your model':'placeholder'}</small>`;
 function menuUI(){chips($('#cPrim'),SLOTS[0],'prim',wl);chips($('#cSec'),SLOTS[1],'sec',wl);chips($('#cMel'),SLOTS[2],'mel',wl);
- chips($('#cMode'),[1,2,3,4,5],'mode',n=>`${n}v${n}`);chips($('#cDiff'),['easy','normal','hard'],'diff',d=>d[0].toUpperCase()+d.slice(1))}
+ chips($('#cMode'),[1,2,3,4,5,8],'mode',n=>`${n}v${n}`);chips($('#cMap'),['arena','warzone'],'map',m=>m==='arena'?'Arena<small>small</small>':'Warzone<small>massive city</small>');chips($('#cGm'),['rounds','tdm'],'gm',g=>g==='rounds'?'Rounds<small>no respawns</small>':'Team Deathmatch<small>respawns</small>');chips($('#cDiff'),['easy','normal','hard'],'diff',d=>d[0].toUpperCase()+d.slice(1))}
 $('#go').onclick=startMatch;
 
 (async()=>{
- buildCodeMap();buildNav();menuUI();loop();
+ $('#mm').appendChild(mmC);useMap('arena');menuUI();loop();
  await Promise.all(Object.values(W).map(w=>loadModel(w.model)));
  menuUI();$('#go').disabled=false;$('#go').textContent='Start practice';
 })();
