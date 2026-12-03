@@ -302,7 +302,8 @@ function moveF(f,dt){
 }
 function rayBox(o,d,mn,mx){let t0=0,t1=1e9;for(const a of ['x','y','z']){if(Math.abs(d[a])<1e-9){if(o[a]<mn[a]||o[a]>mx[a])return null;continue}let ta=(mn[a]-o[a])/d[a],tb=(mx[a]-o[a])/d[a];if(ta>tb)[ta,tb]=[tb,ta];t0=Math.max(t0,ta);t1=Math.min(t1,tb);if(t0>t1)return null}return t0}
 function rayWorld(o,d,max=200){let best=max;for(const s of SOLIDS){const t=rayBox(o,d,s.min,s.max);if(t!=null&&t<best)best=t}if(d.y<0){const t=-o.y/d.y;if(t>0&&t<best)best=t}return best}
-const hitboxes=f=>[{h:false,mn:new V3(f.pos.x-.34,f.pos.y,f.pos.z-.34),mx:new V3(f.pos.x+.34,f.pos.y+1.45,f.pos.z+.34)},{h:true,mn:new V3(f.pos.x-.21,f.pos.y+1.45,f.pos.z-.21),mx:new V3(f.pos.x+.21,f.pos.y+1.86,f.pos.z+.21)}];
+// big=true when YOU are shooting: chunkier boxes so your shots land (bots still aim at the normal-size ones)
+const hitboxes=(f,big)=>{const b=big?.52:.34,h=big?.31:.21,t=big?1.98:1.86;return [{h:false,mn:new V3(f.pos.x-b,f.pos.y,f.pos.z-b),mx:new V3(f.pos.x+b,f.pos.y+1.45,f.pos.z+b)},{h:true,mn:new V3(f.pos.x-h,f.pos.y+1.45,f.pos.z-h),mx:new V3(f.pos.x+h,f.pos.y+t,f.pos.z+h)}]};
 function canSee(a,b){const o=a.eye(),t=b.pos.clone();t.y+=1.3;const d=t.clone().sub(o),L=d.length();d.normalize();return rayWorld(o,d,L)>=L-.05}
 
 /* ================= nav grid for bots ================= */
@@ -337,7 +338,7 @@ function tryFire(f){
  const o=f.eye(),d=f.dir(),sp=(f.ads>.7?w.ads:w.spread)*(f.moving>.5?1.5:1)*(f.ground?1:2.2)*(f.bot?1.6:1);
  d.x+=(Math.random()-.5)*2*sp;d.y+=(Math.random()-.5)*2*sp;d.z+=(Math.random()-.5)*2*sp;d.normalize();
  let best=rayWorld(o,d,200),hit=null,head=false;
- for(const e of fighters){if(e===f||!e.alive||e.team===f.team)continue;for(const hb of hitboxes(e)){const tt=rayBox(o,d,hb.mn,hb.mx);if(tt!=null&&tt<best){best=tt;hit=e;head=hb.h}}}
+ for(const e of fighters){if(e===f||!e.alive||e.team===f.team)continue;for(const hb of hitboxes(e,f===me)){const tt=rayBox(o,d,hb.mn,hb.mx);if(tt!=null&&tt<best){best=tt;hit=e;head=hb.h}}}
  const end=o.clone().addScaledVector(d,best);
  const mz=muzzleWorld(f);fxTracer(mz,end);fxFlash(mz);if(!hit&&best<199)fxSpark(end);
  if(hit)damage(hit,Math.round(w.dmg*(head?w.head:1)),f,head);
@@ -440,7 +441,7 @@ addEventListener('mouseup',e=>{if(e.button===0)mouseDown=false;if(e.button===2)a
 addEventListener('contextmenu',e=>e.preventDefault());
 addEventListener('wheel',e=>{if(!match||paused||!me.alive)return;const n=me.load.length;me.equip(((me.slot+(e.deltaY>0?1:-1))%n+n)%n)});
 document.addEventListener('pointerlockchange',()=>{locked=document.pointerLockElement===renderer.domElement;if(!locked&&match&&!paused&&!isTouch&&match.state!=='over')togglePause(true)});
-addEventListener('mousemove',e=>{if(!locked||!me)return;look(e.movementX,e.movementY,.0022)});
+addEventListener('mousemove',e=>{if(!locked||!me)return;look(e.movementX,e.movementY,.0014)});
 function look(dx,dy,k){const z=me.ads>.7&&me.w.scope?1/me.w.scope:me.ads>.7?.75:1;me.yaw-=dx*k*sens*z;me.pitch=Math.max(-1.45,Math.min(1.45,me.pitch-dy*k*sens*z))}
 /* touch: left stick, drag right side to look, buttons */
 const T={stick:null,sx:0,sy:0,mx:0,mz:0,look:null,lx:0,ly:0,fire:false,sprint:false,aim:false};
@@ -458,7 +459,7 @@ function setupTouch(){
   else if(!T.look){T.look=t.identifier;T.lx=t.clientX;T.ly=t.clientY}}},{passive:true});
  addEventListener('touchmove',e=>{for(const t of e.changedTouches){
   if(t.identifier===T.stick){let dx=t.clientX-T.sx,dy=t.clientY-T.sy;const L=Math.hypot(dx,dy),m=55;if(L>m){dx*=m/L;dy*=m/L}kn.style.left=(40+dx)+'px';kn.style.top=(40+dy)+'px';T.mx=dx/m;T.mz=-dy/m}
-  else if(t.identifier===T.look&&me){look(t.clientX-T.lx,t.clientY-T.ly,.0055);T.lx=t.clientX;T.ly=t.clientY}}},{passive:true});
+  else if(t.identifier===T.look&&me){look(t.clientX-T.lx,t.clientY-T.ly,.0035);T.lx=t.clientX;T.ly=t.clientY}}},{passive:true});
  const end=e=>{for(const t of e.changedTouches){if(t.identifier===T.stick){T.stick=null;T.mx=T.mz=0;kn.style.left=kn.style.top='40px'}if(t.identifier===T.look)T.look=null}};
  addEventListener('touchend',end);addEventListener('touchcancel',end);
  $('#keys').textContent='Left side: move · drag right side: look · Run toggles sprint · Aim toggles aiming';
